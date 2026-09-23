@@ -9,6 +9,7 @@ from typing import Any
 from scaffoldscope.errors import ConfigError
 from scaffoldscope.integrity import PERSISTED_RESULT_STATUSES
 from scaffoldscope.jsonutil import load_json, load_jsonl
+from scaffoldscope.models import maximum_input_price
 from scaffoldscope.schema import RunConfig
 from scaffoldscope.stats import prospective_paired_mde
 
@@ -240,22 +241,13 @@ def budget_estimate(config: RunConfig) -> dict[str, Any]:
 
     maximum_cost: float | None = None
     cost_basis: str | None = None
+    input_price = maximum_input_price(config.model)
     if config.agent.max_cost_usd is not None:
         maximum_cost = scheduled * config.agent.max_cost_usd
         cost_basis = "sum of configured hard per-trial cost caps"
-    elif (
-        config.model.input_price_per_million is not None
-        and config.model.output_price_per_million is not None
-    ):
-        token_prices = [
-            config.model.input_price_per_million,
-            config.model.output_price_per_million,
-        ]
-        if config.model.cache_read_price_per_million is not None:
-            token_prices.append(config.model.cache_read_price_per_million)
-        if config.model.cache_write_price_per_million is not None:
-            token_prices.append(config.model.cache_write_price_per_million)
-        maximum_cost = maximum_tokens * max(token_prices) / 1_000_000
+    elif input_price is not None and config.model.output_price_per_million is not None:
+        maximum_price = max(input_price, config.model.output_price_per_million)
+        maximum_cost = maximum_tokens * maximum_price / 1_000_000
         cost_basis = "conservative configured-price bound at the per-trial token cap"
 
     warnings: list[dict[str, str]] = []

@@ -69,6 +69,18 @@ class ChatModel(Protocol):
     ) -> ModelResponse: ...
 
 
+def maximum_input_price(config: ModelConfig) -> float | None:
+    """Return the highest configured rate per million input tokens before cache use is known."""
+
+    if config.input_price_per_million is None:
+        return None
+    return max(
+        config.input_price_per_million,
+        config.cache_read_price_per_million or 0.0,
+        config.cache_write_price_per_million or 0.0,
+    )
+
+
 def estimate_cost(config: ModelConfig, usage: Usage) -> float | None:
     if config.input_price_per_million is None or config.output_price_per_million is None:
         return None

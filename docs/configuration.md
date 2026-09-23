@@ -85,7 +85,7 @@ Prices are user-supplied estimates, not invoices. Use `null` instead of guessing
 - `max_cost_usd` (`null` disables)
 - either inline `system_prompt` or relative `prompt_file`
 
-The explicit `char4-v1` counter is a provider-independent estimate. Before every call the runner reserves estimated input plus maximum output and refuses a call whose worst case exceeds the remaining configured token or cost budget. Provider usage and invoices remain authoritative.
+The `char4-v1` counter provides a model-independent estimate. Before each call the runner reserves estimated input plus maximum output. It prices input at the highest configured input, cache-read, or cache-write rate because the cache split is still unknown. If either reservation exceeds the remaining budget, the call stops before contacting the provider. After a call, the cost ledger uses the reported cache split when available. Provider usage and invoices remain authoritative.
 
 ## `sandbox`
 
