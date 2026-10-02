@@ -330,24 +330,32 @@ def _context_decision_issues(decision: Any) -> list[str]:
     return issues
 
 
+def _status(record: dict[str, Any]) -> str | None:
+    """Only strings can identify a lifecycle. Other JSON values may be unhashable."""
+
+    value = record.get("status")
+    return value if isinstance(value, str) else None
+
+
 def _agent_issues(agent: Any) -> list[str]:
     if not isinstance(agent, dict):
         return ["agent must be an object for a completed agent lifecycle"]
     issues: list[str] = []
     if set(agent) != _AGENT_FIELDS:
         issues.append("agent has missing or unknown fields")
-    if agent.get("status") not in _AGENT_STATUSES:
+    status = _status(agent)
+    if status not in _AGENT_STATUSES:
         issues.append("agent.status is unsupported")
     if agent.get("final") is not None and not isinstance(agent.get("final"), str):
         issues.append("agent.final must be string or null")
     if agent.get("error") is not None and not isinstance(agent.get("error"), str):
         issues.append("agent.error must be string or null")
-    if agent.get("status") == "completed":
+    if status == "completed":
         if not isinstance(agent.get("final"), str) or not agent["final"]:
             issues.append("a completed agent must have a non-empty final response")
         if agent.get("error") is not None:
             issues.append("a completed agent cannot have an error")
-    elif agent.get("status") in _AGENT_STATUSES:
+    elif status in _AGENT_STATUSES:
         if agent.get("final") is not None:
             issues.append("a terminated agent cannot have a final response")
         if not isinstance(agent.get("error"), str) or not agent["error"]:
@@ -537,7 +545,7 @@ def result_semantic_issues(result: dict[str, Any]) -> list[str]:
     """Return contradictions in a raw persisted trial result."""
 
     issues: list[str] = []
-    status = result.get("status")
+    status = _status(result)
     infrastructure_valid = result.get("infrastructure_valid")
     evaluation_valid = result.get("evaluation_valid")
     solved = result.get("solved")
@@ -631,7 +639,7 @@ def result_semantic_issues(result: dict[str, Any]) -> list[str]:
         else:
             if not isinstance(solved, bool) or not isinstance(governed_solved, bool):
                 issues.append("evaluator-valid results require boolean solve fields")
-            if status in {"infrastructure_error", "awaiting_external_evaluation"}:
+            if status in _EXCEPTION_RESULT_STATUSES or status == "awaiting_external_evaluation":
                 issues.append("evaluator-valid results use an incompatible terminal status")
             if isinstance(solved, bool) and ((status == "resolved") != solved):
                 issues.append("resolved status must agree exactly with solved")
@@ -1225,7 +1233,7 @@ def trace_lifecycle_issues(
         ):
             issues.append("trial_finished payload does not match the result")
 
-    status = result.get("status")
+    status = _status(result)
     normal_lifecycle = status in PERSISTED_RESULT_STATUSES - _EXCEPTION_RESULT_STATUSES
     if normal_lifecycle != require_artifact_events:
         issues.append("result artifact shape does not match its terminal status")
@@ -1673,10 +1681,9 @@ def trace_lifecycle_issues(
             if ledger.get("cost_usd") != expected_cost:
                 issues.append("agent usage cost does not match model lifecycle")
 
-        result_status = result.get("status")
         agent_status = agent.get("status")
-        if result_status == "unresolved" and agent_status != "completed":
+        if status == "unresolved" and agent_status != "completed":
             issues.append("unresolved result must come from a completed agent")
-        if result_status in _AGENT_STATUSES - {"completed"} and agent_status != result_status:
+        if status in _AGENT_STATUSES - {"completed"} and agent_status != status:
             issues.append("result termination status does not match agent status")
     return issues

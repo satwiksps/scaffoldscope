@@ -18,6 +18,7 @@ from scaffoldscope.integrity import (
 from scaffoldscope.jsonutil import (
     atomic_write_json,
     atomic_write_text,
+    canonical_json,
     content_hash,
     file_hash,
     load_json,
@@ -1372,7 +1373,7 @@ def check_experiment(experiment_dir: Path) -> tuple[bool, list[str]]:
                                 }
                             )
                         block_index += 1
-                if plan != expected_plan:
+                if canonical_json(plan) != canonical_json(expected_plan):
                     issues.append("plan.jsonl does not match the deterministic manifest grid/order")
     plan_counts = Counter(str(row.get("trial_id")) for row in plan)
     episode_counts = Counter(str(row.get("trial_id")) for row in rows)
@@ -1441,7 +1442,9 @@ def check_experiment(experiment_dir: Path) -> tuple[bool, list[str]]:
             "block_index",
             "order_position",
         ):
-            if row.get(identity_key) != planned[trial_id].get(identity_key):
+            if canonical_json(row.get(identity_key)) != canonical_json(
+                planned[trial_id].get(identity_key)
+            ):
                 issues.append(f"result {identity_key} does not match plan: {trial_id}")
         if row.get("config_hash") != manifest.get("config_hash"):
             issues.append(f"config hash mismatch: {trial_id}")
@@ -1587,7 +1590,7 @@ def check_experiment(experiment_dir: Path) -> tuple[bool, list[str]]:
         result_path = safe_artifacts.get("result")
         if isinstance(result_relative, str) and result_path is not None and result_path.is_file():
             per_trial = load_json(result_path)
-            if per_trial != row:
+            if canonical_json(per_trial) != canonical_json(row):
                 issues.append(f"aggregate/per-trial result mismatch: {trial_id}")
         hashes = row.get("artifact_hashes", {})
         if not isinstance(hashes, dict):

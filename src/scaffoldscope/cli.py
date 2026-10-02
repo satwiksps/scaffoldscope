@@ -326,7 +326,7 @@ def _print_status(value: dict[str, Any]) -> None:
     print(f"Reported tokens: {value['reported_tokens']}")
     malformed = value.get("malformed_result_trials")
     if isinstance(malformed, list) and malformed:
-        print(f"Integrity warning: {len(malformed)} result(s) have invalid identity; run check.")
+        print(f"Integrity warning: {len(malformed)} malformed result(s). Run check for details.")
     cost = value.get("reported_cost_usd")
     print(f"Reported configured-price cost: {'n/a' if cost is None else f'${float(cost):.4f}'}")
 

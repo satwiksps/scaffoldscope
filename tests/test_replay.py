@@ -54,6 +54,14 @@ class ReplayTests(unittest.TestCase):
             self.assertIn("tool read_file (ok", replay["timeline"][0]["summary"])
             self.assertIn("trial finished", replay["timeline"][1]["summary"])
 
+            # Editing result.json alone does not affect the recorded trace hash.
+            (trial / "result.json").write_text(
+                json.dumps({**result, "status": "unresolved", "solved": False}), encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ConfigError, "trial_finished"):
+                replay_trial(experiment, "trial-a")
+            (trial / "result.json").write_text(json.dumps(result), encoding="utf-8")
+
             events[0]["payload"]["ok"] = False
             (trial / "events.jsonl").write_text(
                 "".join(json.dumps(event) + "\n" for event in events), encoding="utf-8"

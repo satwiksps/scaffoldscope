@@ -157,6 +157,52 @@ class OperationsTests(unittest.TestCase):
             self.assertEqual(status["completed_trials"], 0)
             self.assertEqual(status["malformed_result_trials"], ["trial-a"])
 
+    def test_malformed_results_are_neither_planned_nor_completed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            trial = {
+                "trial_id": "trial-a",
+                "trial_hash": "hash-a",
+                "task_id": "task-a",
+                "variant_id": "none",
+                "replicate": 1,
+            }
+            (root / "manifest.json").write_text(
+                json.dumps({"config_hash": "abc", "variants": ["none"]}), encoding="utf-8"
+            )
+            (root / "plan.jsonl").write_text(json.dumps(trial) + "\n", encoding="utf-8")
+            result_path = root / "trials" / "trial-a" / "result.json"
+            result_path.parent.mkdir(parents=True)
+            result = {
+                **trial,
+                "config_hash": "abc",
+                "status": "resolved",
+                "agent": {"usage": {"total_tokens": 42, "cost_usd": 0.02}},
+            }
+            for value in (
+                {**result, "replicate": True},
+                {**result, "replicate": 1.0},
+                {key: val for key, val in result.items() if key != "status"},
+                {**result, "status": "planned"},
+                {**result, "status": []},
+                [],
+                None,
+            ):
+                with self.subTest(value=value):
+                    result_path.write_text(
+                        json.dumps(value) if value is not None else "{", encoding="utf-8"
+                    )
+                    status = experiment_status(root)
+                    self.assertEqual(status["malformed_result_trials"], ["trial-a"])
+                    self.assertEqual(status["completed_trials"], 0)
+                    self.assertEqual(status["complete_paired_blocks"], 0)
+                    self.assertEqual(status["reported_tokens"], 0)
+                    self.assertIsNone(status["reported_cost_usd"])
+                    self.assertEqual(trial_inventory(root, status="planned"), [])
+                    rows = trial_inventory(root, status="invalid_result")
+                    self.assertEqual([row["trial_id"] for row in rows], ["trial-a"])
+                    self.assertIsNone(rows[0]["total_tokens"])
+
     def test_status_reads_durable_trials_instead_of_aggregate(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

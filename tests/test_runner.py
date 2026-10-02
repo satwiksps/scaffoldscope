@@ -1093,6 +1093,8 @@ class RunnerIntegrationTests(unittest.TestCase):
             self.assertTrue(any("invalid event envelope" in issue for issue in issues), issues)
 
             for field, value, expected_issue in (
+                ("status", [], "not a supported persisted terminal status"),
+                ("replicate", float(original_row["replicate"]), "replicate does not match plan"),
                 ("task_repository", "tampered/repository", "task provenance mismatch"),
                 ("task_base_commit", "tampered-commit", "task provenance mismatch"),
                 ("provider_seed_supported", True, "provider seed support mismatch"),
