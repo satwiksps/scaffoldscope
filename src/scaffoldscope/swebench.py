@@ -135,6 +135,46 @@ def export_swebench_predictions(
     return len(predictions)
 
 
+def _generated_cell(
+    experiment_dir: Path,
+    manifest: dict[str, Any],
+    *,
+    strategy: str,
+    replicate: int,
+) -> list[dict[str, Any]]:
+    """Require one generated episode per declared task for both export and ingestion."""
+
+    expected_ids = manifest.get("tasks")
+    if (
+        not isinstance(expected_ids, list)
+        or not expected_ids
+        or not all(isinstance(item, str) and item for item in expected_ids)
+        or len(set(expected_ids)) != len(expected_ids)
+    ):
+        raise ConfigError("Experiment manifest has no valid task panel")
+    if not isinstance(replicate, int) or isinstance(replicate, bool):
+        raise ConfigError("Replicate must be an integer")
+    selected = [
+        row
+        for row in load_jsonl(experiment_dir / "episodes.jsonl")
+        if row.get("variant_id") == strategy
+        and isinstance(row.get("replicate"), int)
+        and not isinstance(row.get("replicate"), bool)
+        and row.get("replicate") == replicate
+    ]
+    if not selected:
+        raise ConfigError(f"No episodes found for strategy={strategy!r}, replicate={replicate}")
+    selected_ids = [row.get("task_id") for row in selected]
+    if not all(isinstance(item, str) for item in selected_ids):
+        raise ConfigError("Generated episodes must have string task IDs")
+    if len(selected_ids) != len(expected_ids) or set(selected_ids) != set(expected_ids):
+        raise ConfigError(
+            "Generated evaluation cell is incomplete or duplicated: "
+            f"expected={sorted(expected_ids)}, observed={sorted(map(str, selected_ids))}"
+        )
+    return selected
+
+
 def _prediction_rows(
     experiment_dir: Path,
     *,
@@ -143,27 +183,10 @@ def _prediction_rows(
 ) -> list[dict[str, Any]]:
     """Validate and render one complete evaluator cell without writing it."""
 
-    rows = load_jsonl(experiment_dir / "episodes.jsonl")
     manifest = load_json(experiment_dir / "manifest.json")
-    if not isinstance(manifest, dict) or not isinstance(manifest.get("tasks"), list):
-        raise ConfigError("Experiment manifest has no valid task panel")
-    selected = [
-        row
-        for row in rows
-        if row.get("variant_id") == strategy
-        and isinstance(row.get("replicate"), int)
-        and not isinstance(row.get("replicate"), bool)
-        and row.get("replicate") == replicate
-    ]
-    if not selected:
-        raise ConfigError(f"No episodes found for strategy={strategy!r}, replicate={replicate}")
-    selected_ids = [str(row.get("task_id")) for row in selected]
-    expected_ids = [str(task_id) for task_id in manifest["tasks"]]
-    if len(set(selected_ids)) != len(selected_ids) or set(selected_ids) != set(expected_ids):
-        raise ConfigError(
-            "Cannot export an incomplete or duplicated evaluation cell: "
-            f"expected={sorted(expected_ids)}, observed={sorted(selected_ids)}"
-        )
+    if not isinstance(manifest, dict):
+        raise ConfigError("Experiment manifest must be a JSON object")
+    selected = _generated_cell(experiment_dir, manifest, strategy=strategy, replicate=replicate)
     predictions: list[dict[str, Any]] = []
     for row in selected:
         artifacts = row.get("artifacts")
@@ -401,16 +424,8 @@ def ingest_swebench_results(
             raise ConfigError(f"{label} must be a single-line value")
     if _SHA256_DIGEST.fullmatch(image_set_digest) is None:
         raise ConfigError("image_set_digest must be a SHA-256 digest")
-    episodes = load_jsonl(experiment_dir / "episodes.jsonl")
-    selected_ids = {
-        str(row["task_id"])
-        for row in episodes
-        if row.get("variant_id") == strategy and int(row.get("replicate", -1)) == replicate
-    }
-    if not selected_ids:
-        raise ConfigError(
-            f"No generated episodes found for strategy={strategy!r}, replicate={replicate}"
-        )
+    selected = _generated_cell(experiment_dir, manifest, strategy=strategy, replicate=replicate)
+    selected_ids = {row["task_id"] for row in selected}
     outcomes = _official_outcomes(results_path.resolve())
     missing = selected_ids - set(outcomes)
     unexpected = set(outcomes) - selected_ids
@@ -439,23 +454,24 @@ def ingest_swebench_results(
     overlay["overlay_hash"] = digest
     directory = _external_evaluations_directory(experiment_dir, create=True)
     destination = directory / f"{strategy}--r{replicate}--{digest[:12]}.json"
+    # An immutable second overlay would make every subsequent report fail to join.
+    existing = _load_evaluations(directory, manifest)
+    for task_id in selected_ids:
+        key = (strategy, replicate, task_id)
+        if key in existing and existing[key]["overlay_hash"] != digest:
+            raise ConfigError(f"Conflicting external evaluations for {key}")
     if destination.exists():
-        existing = load_json(destination)
-        if existing.get("overlay_hash") != digest:
+        if load_json(destination).get("overlay_hash") != digest:
             raise ConfigError(f"Evaluation overlay hash collision at {destination}")
         return destination
     atomic_write_json(destination, overlay)
     return destination
 
 
-def apply_external_evaluations(
-    experiment_dir: Path, episodes: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
-    directory = _external_evaluations_directory(experiment_dir, create=False)
-    if not directory.exists():
-        return episodes
+def _load_evaluations(
+    directory: Path, manifest: dict[str, Any]
+) -> dict[tuple[str, int, str], dict[str, Any]]:
     overlays: dict[tuple[str, int, str], dict[str, Any]] = {}
-    manifest = load_json(experiment_dir / "manifest.json")
     for path in sorted(directory.glob("*.json")):
         overlay = load_json(path)
         if not isinstance(overlay, dict):
@@ -468,8 +484,17 @@ def apply_external_evaluations(
             raise ConfigError(f"External evaluation overlay hash mismatch: {path}")
         if overlay.get("config_hash") != manifest.get("config_hash"):
             raise ConfigError(f"External evaluation config hash mismatch: {path}")
-        strategy = str(overlay["strategy"])
-        replicate = int(overlay["replicate"])
+        strategy = overlay.get("strategy")
+        replicate = overlay.get("replicate")
+        if (
+            not isinstance(strategy, str)
+            or not isinstance(replicate, int)
+            or isinstance(replicate, bool)
+        ):
+            raise ConfigError(f"External evaluation overlay has invalid cell identity: {path}")
+        for field in ("evaluator_version", "evaluator_run_id", "image_set_digest"):
+            if not isinstance(overlay.get(field), str) or not overlay[field]:
+                raise ConfigError(f"External evaluation overlay has invalid {field}: {path}")
         outcomes = overlay.get("outcomes")
         if not isinstance(outcomes, dict):
             raise ConfigError(f"External evaluation overlay has invalid outcomes: {path}")
@@ -488,6 +513,19 @@ def apply_external_evaluations(
             if key in overlays and overlays[key] != normalized:
                 raise ConfigError(f"Conflicting external evaluations for {key}")
             overlays[key] = normalized
+    return overlays
+
+
+def apply_external_evaluations(
+    experiment_dir: Path, episodes: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    directory = _external_evaluations_directory(experiment_dir, create=False)
+    if not directory.exists():
+        return episodes
+    manifest = load_json(experiment_dir / "manifest.json")
+    if not isinstance(manifest, dict):
+        raise ConfigError("Experiment manifest must be a JSON object")
+    overlays = _load_evaluations(directory, manifest)
     joined: list[dict[str, Any]] = []
     for original in episodes:
         row = dict(original)
