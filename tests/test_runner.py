@@ -1344,7 +1344,7 @@ class RunnerIntegrationTests(unittest.TestCase):
             config = RunConfig.load(config_path)
 
             with (
-                patch.dict("scaffoldscope.runner.os.environ", {}, clear=True),
+                patch("scaffoldscope.runner.os.environ", {}),
                 patch("scaffoldscope.runner.build_plan", return_value=[]),
                 patch("scaffoldscope.runner.prepare_experiment"),
             ):
@@ -1360,7 +1360,7 @@ class RunnerIntegrationTests(unittest.TestCase):
             config_path.write_text(json.dumps(raw), encoding="utf-8")
             authenticated = RunConfig.load(config_path)
             with (
-                patch.dict("scaffoldscope.runner.os.environ", {}, clear=True),
+                patch("scaffoldscope.runner.os.environ", {}),
                 self.assertRaisesRegex(ConfigError, "required to run"),
             ):
                 run_experiment(authenticated)

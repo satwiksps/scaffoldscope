@@ -113,9 +113,8 @@ def _json_body(value: dict[str, Any]) -> bytes:
 
 class ModelAdapterTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.environment = patch.dict(
-            os.environ,
-            {"SCAFFOLDSCOPE_TEST_KEY": "unit-test-secret-token"},
+        self.environment = patch.object(
+            os, "environ", {**os.environ, "SCAFFOLDSCOPE_TEST_KEY": "unit-test-secret-token"}
         )
         self.environment.start()
         self.addCleanup(self.environment.stop)
@@ -464,7 +463,7 @@ class ModelAdapterTests(unittest.TestCase):
             )
 
         with (
-            patch.dict(os.environ, {}, clear=True),
+            patch.object(os, "environ", {}),
             patch("urllib.request.urlopen", side_effect=open_request),
         ):
             model = OpenAICompatibleModel(
