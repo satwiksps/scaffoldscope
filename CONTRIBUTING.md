@@ -18,14 +18,18 @@ Small fixes do not need an issue first.
 
 ## Development setup
 
-ScaffoldScope supports Python 3.10 and newer.
+ScaffoldScope supports Python 3.10 through 3.14. Use Python 3.13 for the
+documentation environment to match CI and Read the Docs.
 
 ```bash
 git clone https://github.com/satwiksps/scaffoldscope.git
 cd scaffoldscope
 python -m venv .venv
+source .venv/bin/activate
 python -m pip install -e ".[dev]"
 ```
+
+In Windows PowerShell, activate with `.\.venv\Scripts\Activate.ps1` in place of the `source` command.
 
 The website is an independent Next.js project under `site/`:
 
@@ -60,7 +64,7 @@ python -m ruff check src tests
 python -m mypy --platform linux
 python -m mypy --platform win32
 python -m mypy --platform darwin
-python -m pytest --cov=scaffoldscope --cov-report=term-missing
+python -m pytest --cov=scaffoldscope --cov-branch --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=80
 python -m build
 python -m twine check --strict dist/*
 python -m pip install -r docs/requirements.txt
