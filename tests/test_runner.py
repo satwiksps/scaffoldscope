@@ -1211,16 +1211,14 @@ class RunnerIntegrationTests(unittest.TestCase):
             running = threading.Event()
             release_worker = threading.Event()
             finished = threading.Event()
-            shutdown_started = threading.Event()
-            run_finished = threading.Event()
-            run_errors: list[BaseException] = []
+            shutdown_observed = threading.Event()
 
             def fail_or_finish(*args: object, **kwargs: object) -> list[object]:
                 del kwargs
                 trials = args[1]
                 assert isinstance(trials, list)
                 if trials[0].block_index == 0:
-                    running.wait()
+                    self.assertTrue(running.wait(timeout=30), "parallel worker did not start")
                     raise RuntimeError("injected block failure")
                 running.set()
                 release_worker.wait()
@@ -1235,50 +1233,37 @@ class RunnerIntegrationTests(unittest.TestCase):
                 *,
                 cancel_futures: bool = False,
             ) -> None:
-                if wait:
-                    shutdown_started.set()
-                real_shutdown(executor, wait=wait, cancel_futures=cancel_futures)
-
-            def run_in_thread() -> None:
+                # Observe the lock at shutdown itself. Experiment setup can take
+                # longer than a scheduling timeout on a busy filesystem.
                 try:
-                    run_experiment(config)
-                except BaseException as exc:
-                    run_errors.append(exc)
+                    self.assertTrue(wait)
+                    self.assertTrue(running.is_set())
+                    self.assertFalse(finished.is_set())
+                    with (
+                        self.assertRaisesRegex(ConfigError, "already active"),
+                        experiment_lock(config.experiment_dir),
+                    ):
+                        pass
+                    shutdown_observed.set()
                 finally:
-                    run_finished.set()
+                    release_worker.set()
+                    real_shutdown(executor, wait=wait, cancel_futures=cancel_futures)
+                self.assertTrue(finished.is_set())
 
-            controller = threading.Thread(target=run_in_thread)
             with (
                 patch("scaffoldscope.runner._run_block", side_effect=fail_or_finish),
                 patch(
                     "scaffoldscope.runner.ThreadPoolExecutor.shutdown",
                     new=observed_shutdown,
                 ),
+                self.assertRaisesRegex(RuntimeError, "^injected block failure$"),
             ):
-                controller.start()
                 try:
-                    self.assertTrue(running.wait(timeout=5), "parallel worker did not start")
-                    self.assertTrue(
-                        shutdown_started.wait(timeout=5),
-                        "runner did not begin blocking executor shutdown",
-                    )
-                    self.assertFalse(finished.is_set())
-                    self.assertFalse(run_finished.is_set())
-                    with (
-                        self.assertRaisesRegex(ConfigError, "already active"),
-                        experiment_lock(config.experiment_dir),
-                    ):
-                        pass
+                    run_experiment(config)
                 finally:
-                    running.set()
                     release_worker.set()
-                    run_finished.wait(timeout=5)
-                    controller.join(timeout=5)
 
-            self.assertFalse(controller.is_alive())
-            self.assertEqual(len(run_errors), 1)
-            self.assertIsInstance(run_errors[0], RuntimeError)
-            self.assertEqual(str(run_errors[0]), "injected block failure")
+            self.assertTrue(shutdown_observed.is_set())
             self.assertTrue(finished.is_set())
             with experiment_lock(config.experiment_dir):
                 pass

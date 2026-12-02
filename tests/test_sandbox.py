@@ -6,6 +6,7 @@ import socket
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -142,12 +143,28 @@ threading.Event().wait()
             SandboxConfig(test_timeout_seconds=1.0),
         )
 
-        evaluation = sandbox.evaluate()
+        # Give both Python interpreters time to start before exercising the real
+        # one-second timeout. A slow startup must still fail the readiness check.
+        ready_path = self.root / "descendant-ready"
+        real_wait = subprocess.Popen.wait
+
+        def wait_after_startup(
+            process: subprocess.Popen[bytes], timeout: float | None = None
+        ) -> int:
+            if timeout == sandbox.config.test_timeout_seconds:
+                deadline = time.monotonic() + 30
+                while not ready_path.is_file() and process.poll() is None:
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.01)
+            return real_wait(process, timeout=timeout)
+
+        with patch.object(subprocess.Popen, "wait", wait_after_startup):
+            evaluation = sandbox.evaluate()
 
         self.assertFalse(evaluation.passed)
         self.assertIsNone(evaluation.returncode)
         self.assertIn("timed out", evaluation.output)
-        ready_path = self.root / "descendant-ready"
         self.assertTrue(ready_path.is_file())
         descendant_port = int(ready_path.read_text(encoding="utf-8"))
         try:
