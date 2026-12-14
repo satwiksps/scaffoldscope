@@ -4,6 +4,8 @@ ScaffoldScope is an Apache-2.0 open source project. Changes to its protocol, evi
 
 ## Set up a development environment
 
+Use Python 3.13 to match CI and Read the Docs. The pinned Sphinx version requires Python 3.13 or newer.
+
 ```bash
 git clone https://github.com/satwiksps/scaffoldscope.git
 cd scaffoldscope
