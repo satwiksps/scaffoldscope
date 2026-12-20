@@ -334,6 +334,43 @@ class ExternalEvaluationTests(unittest.TestCase):
             self.assertTrue((experiment / "summary.json").is_file())
             self.assertTrue((experiment / "report.md").is_file())
 
+    def test_conflicting_ingest_preserves_the_first_overlay_and_report(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            experiment = self._experiment(root)
+            first = self._ingest(
+                root, experiment, strategy="none", resolved=["task-a"], unresolved=["task-b"]
+            )
+            original = first.read_bytes()
+            self.assertEqual(
+                self._ingest(
+                    root, experiment, strategy="none", resolved=["task-a"], unresolved=["task-b"]
+                ),
+                first,
+            )
+            with self.assertRaisesRegex(ConfigError, "Conflicting external evaluations"):
+                self._ingest(
+                    root, experiment, strategy="none", resolved=[], unresolved=["task-a", "task-b"]
+                )
+            self.assertEqual(list(first.parent.glob("*.json")), [first])
+            self.assertEqual(first.read_bytes(), original)
+            self.assertEqual(write_report(experiment)["strategies"]["none"]["solve_rate"], 0.5)
+
+    def test_ingest_requires_a_complete_unique_generated_cell(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            experiment = self._experiment(root)
+            path = experiment / "episodes.jsonl"
+            row = path.read_text(encoding="utf-8").splitlines()[0]
+            for count in (1, 2):
+                with self.subTest(count=count):
+                    path.write_text((row + "\n") * count, encoding="utf-8")
+                    with self.assertRaisesRegex(ConfigError, "incomplete or duplicated"):
+                        self._ingest(
+                            root, experiment, strategy="none", resolved=["task-a"], unresolved=[]
+                        )
+                    self.assertFalse((experiment / "external-evaluations").exists())
+
     def test_tampered_overlay_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

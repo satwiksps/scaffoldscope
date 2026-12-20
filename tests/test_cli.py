@@ -365,18 +365,18 @@ class CliTests(unittest.TestCase):
 
             output = io.StringIO()
             with (
-                patch.dict(os.environ, {environment_variable: sentinel_value}, clear=True),
+                patch.object(os, "environ", {environment_variable: sentinel_value}),
                 redirect_stdout(output),
             ):
                 self.assertEqual(main(["doctor", "--config", str(config)]), 0)
 
             missing_output = io.StringIO()
-            with patch.dict(os.environ, {}, clear=True), redirect_stdout(missing_output):
+            with patch.object(os, "environ", {}), redirect_stdout(missing_output):
                 self.assertEqual(main(["doctor", "--config", str(config)]), 2)
 
             empty_output = io.StringIO()
             with (
-                patch.dict(os.environ, {environment_variable: ""}, clear=True),
+                patch.object(os, "environ", {environment_variable: ""}),
                 redirect_stdout(empty_output),
             ):
                 self.assertEqual(main(["doctor", "--config", str(config)]), 2)

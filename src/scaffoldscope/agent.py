@@ -12,7 +12,7 @@ from scaffoldscope.context import ContextBudget, ContextPolicy, Trajectory
 from scaffoldscope.errors import ContextOverflowError, ModelError, ProtocolError
 from scaffoldscope.events import EventLog
 from scaffoldscope.jsonutil import content_hash, strict_json_loads
-from scaffoldscope.models import ChatModel, Usage, estimate_cost
+from scaffoldscope.models import ChatModel, Usage, estimate_cost, maximum_input_price
 from scaffoldscope.redact import redact, redact_text
 from scaffoldscope.sandbox import WorkspaceSandbox
 from scaffoldscope.schema import BUILTIN_TOOL_NAMES, AgentConfig, ModelConfig, TaskSpec
@@ -345,26 +345,26 @@ class CodingAgent:
                     "token_preflight_rejected", {"turn": turn, "projected_tokens": projected_tokens}
                 )
                 break
-            projected_cost = estimate_cost(
-                self.model_config,
-                Usage(
-                    input_tokens=view.decision.tokens_after,
-                    output_tokens=self.model_config.max_output_tokens,
-                    source="estimated_char4_preflight",
-                ),
-            )
+            input_price = maximum_input_price(self.model_config)
+            output_price = self.model_config.output_price_per_million
             if (
                 self.agent_config.max_cost_usd is not None
                 and usage.cost_usd is not None
-                and projected_cost is not None
-                and usage.cost_usd + projected_cost > self.agent_config.max_cost_usd
+                and input_price is not None
+                and output_price is not None
             ):
-                outcome.status = "cost_limit"
-                outcome.error = "next request could exceed the configured estimated cost budget"
-                self.events.emit(
-                    "cost_preflight_rejected", {"turn": turn, "projected_cost_usd": projected_cost}
-                )
-                break
+                projected_cost = (
+                    view.decision.tokens_after * input_price
+                    + self.model_config.max_output_tokens * output_price
+                ) / 1_000_000
+                if usage.cost_usd + projected_cost > self.agent_config.max_cost_usd:
+                    outcome.status = "cost_limit"
+                    outcome.error = "next request could exceed the configured estimated cost budget"
+                    self.events.emit(
+                        "cost_preflight_rejected",
+                        {"turn": turn, "projected_cost_usd": projected_cost},
+                    )
+                    break
             # A context check describes a view actually exposed to the model. Keep
             # preflight-only candidate views out of the measurement ledger so every
             # persisted decision is independently reconstructable from model_request.

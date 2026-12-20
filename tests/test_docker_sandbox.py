@@ -101,7 +101,8 @@ class DockerSandboxTests(unittest.TestCase):
     ) -> None:
         popen.return_value = _Process()
         run.return_value = subprocess.CompletedProcess([], 0)
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "secret", "DOCKER_HOST": "tcp://daemon"}):
+        environment = {**os.environ, "OPENAI_API_KEY": "secret", "DOCKER_HOST": "tcp://daemon"}
+        with patch.object(os, "environ", environment):
             evaluation = self.sandbox.evaluate()
 
         self.assertTrue(evaluation.passed)

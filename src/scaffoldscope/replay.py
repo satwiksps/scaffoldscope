@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from scaffoldscope.errors import ConfigError
-from scaffoldscope.jsonutil import file_hash, load_json, load_jsonl
+from scaffoldscope.jsonutil import canonical_json, file_hash, load_json, load_jsonl
 
 
 def _safe_trial_dir(experiment_dir: Path, trial_id: str) -> Path:
@@ -83,6 +83,16 @@ def replay_trial(experiment_dir: Path, trial_id: str) -> dict[str, Any]:
         raise ConfigError("Trial trace sequence is incomplete or out of order")
     if not events or events[-1].get("type") != "trial_finished":
         raise ConfigError("Trial trace has no terminal trial_finished event")
+    if any(event.get("type") == "trial_finished" for event in events[:-1]):
+        raise ConfigError("Trial trace contains multiple trial_finished events")
+    terminal = events[-1].get("payload")
+    if not isinstance(terminal, dict) or any(
+        key not in result
+        or key not in terminal
+        or canonical_json(terminal[key]) != canonical_json(result[key])
+        for key in ("status", "solved")
+    ):
+        raise ConfigError("Trial trace trial_finished outcome does not match result.json")
     return {
         "schema_version": 1,
         "kind": "offline-trial-replay",

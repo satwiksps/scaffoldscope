@@ -164,6 +164,7 @@ class CodingAgentBehaviorTests(unittest.TestCase):
         max_cost_usd: float | None = None,
         max_output_tokens: int = 1,
         price_per_million: float = 0.0,
+        cache_write_price_per_million: float | None = None,
         failed_attempts_per_call: Sequence[int] = (),
     ) -> tuple[AgentOutcome, _SequenceModel, _StubSandbox, list[dict[str, Any]]]:
         self.run_index += 1
@@ -199,7 +200,7 @@ class CodingAgentBehaviorTests(unittest.TestCase):
                 input_price_per_million=price_per_million,
                 output_price_per_million=price_per_million,
                 cache_read_price_per_million=price_per_million,
-                cache_write_price_per_million=price_per_million,
+                cache_write_price_per_million=cache_write_price_per_million,
                 requires_api_key=False,
             ),
             agent_config=AgentConfig(
@@ -275,6 +276,20 @@ class CodingAgentBehaviorTests(unittest.TestCase):
         self.assertEqual(outcome.usage.cost_usd, 0.0)
         rejection = next(row for row in events if row["type"] == "cost_preflight_rejected")
         self.assertEqual(rejection["payload"]["projected_cost_usd"], 4.0)
+
+    def test_cost_preflight_reserves_the_highest_configured_input_rate(self) -> None:
+        outcome, model, _, events = self._run_agent(
+            [_response('{"final":"done"}')],
+            tokens_after=2,
+            max_cost_usd=4.0,
+            price_per_million=1_000_000.0,
+            cache_write_price_per_million=2_000_000.0,
+        )
+
+        self.assertEqual(outcome.status, "cost_limit")
+        self.assertEqual(model.calls, [])
+        rejection = next(row for row in events if row["type"] == "cost_preflight_rejected")
+        self.assertEqual(rejection["payload"]["projected_cost_usd"], 5.0)
 
     def test_consumed_cost_cap_stops_before_second_model_call(self) -> None:
         outcome, model, sandbox, _events = self._run_agent(

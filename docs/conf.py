@@ -2,10 +2,16 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import is_dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+# program-output runs Python in a child process. On Windows that can resolve
+# to the base interpreter, which does not inherit this process's sys.path.
+os.environ["PYTHONPATH"] = os.pathsep.join(
+    filter(None, (str(ROOT / "src"), os.environ.get("PYTHONPATH")))
+)
 
 from scaffoldscope import __version__  # noqa: E402
 
@@ -158,6 +164,22 @@ linkcheck_timeout = 20
 linkcheck_retries = 2
 
 
+def _format_dataclass_signature(
+    app: object,
+    what: str,
+    name: str,
+    obj: object,
+    options: object,
+    signature: str | None,
+    return_annotation: str | None,
+) -> tuple[str, str | None] | None:
+    # The dataclass sentinel is not Python syntax. Sphinx's fallback parser
+    # splits generic annotations such as dict[str, float] at the comma.
+    if what == "class" and is_dataclass(obj) and signature and "<factory>" in signature:
+        return signature.replace("<factory>", "..."), return_annotation
+    return None
+
+
 def _normalize_edit_url(
     app: object,
     pagename: str,
@@ -171,4 +193,5 @@ def _normalize_edit_url(
 
 
 def setup(app: object) -> None:
+    app.connect("autodoc-process-signature", _format_dataclass_signature)
     app.connect("html-page-context", _normalize_edit_url, priority=800)

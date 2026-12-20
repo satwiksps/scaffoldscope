@@ -179,7 +179,8 @@ possibly stale aggregate and does not rewrite experiment files. It reports compl
 trials, remaining trials, paired-block coverage, terminal status counts,
 recorded provider-or-estimated tokens, configured-price cost, and incomplete-usage counts. The
 JSON view also exposes traces that started without a durable result and malformed
-result IDs.
+result IDs. A malformed result stays out of progress, paired-block and usage totals.
+Use `trials --status invalid_result` to locate those records and `check` to diagnose them.
 
 Cost totals include only trials with observable usage. If a failed provider attempt
 did not report usage, the ledger is incomplete and ScaffoldScope does not invent a

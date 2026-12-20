@@ -11,7 +11,8 @@
 - [ ] `python -m mypy --platform linux`
 - [ ] `python -m mypy --platform win32`
 - [ ] `python -m mypy --platform darwin`
-- [ ] `python -m pytest --cov=scaffoldscope --cov-report=term-missing`
+- [ ] `python -m pytest --cov=scaffoldscope --cov-branch --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=80`
+- [ ] `python -m sphinx -W --keep-going -b html docs docs/_build/html`
 - [ ] `python -m build`
 - [ ] `python -m twine check --strict dist/*`
 - [ ] `npm --prefix site ci --ignore-scripts`

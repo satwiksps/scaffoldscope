@@ -4,6 +4,8 @@ ScaffoldScope is an Apache-2.0 open source project. Changes to its protocol, evi
 
 ## Set up a development environment
 
+Use Python 3.13 to match CI and Read the Docs. The pinned Sphinx version requires Python 3.13 or newer.
+
 ```bash
 git clone https://github.com/satwiksps/scaffoldscope.git
 cd scaffoldscope
@@ -47,7 +49,7 @@ python -m ruff check src tests
 python -m mypy --platform linux
 python -m mypy --platform win32
 python -m mypy --platform darwin
-python -m pytest --cov=scaffoldscope --cov-report=term-missing
+python -m pytest --cov=scaffoldscope --cov-branch --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=80
 python -m build
 python -m twine check --strict dist/*
 python -m sphinx -W --keep-going -b html docs docs/_build/html
@@ -55,7 +57,11 @@ npm --prefix site run check
 npm --prefix site run build
 ```
 
-Use `python -m sphinx -W --keep-going -b linkcheck docs docs/_build/linkcheck` when changing external links. Network failures can be transient; inspect each result rather than disabling broad URL classes.
+The Ubuntu Python 3.14 job checks branch coverage and saves `coverage.xml` as the
+`python-coverage` artifact. If only the Codecov upload fails, inspect that artifact
+and the upload log. Rerunning the upload job reuses the same report.
+
+Use `python -m sphinx -W --keep-going -b linkcheck docs docs/_build/linkcheck` when changing external links. Inspect each failure because network problems can be transient.
 
 ## Documentation style
 

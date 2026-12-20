@@ -73,7 +73,7 @@ scaffoldscope ingest-swebench runs/context-lite-abc12345 \
   --image-set-digest <digest-of-the-pinned-image-manifest>
 ```
 
-Generation records remain unchanged. The report joins overlays by config, strategy, replicate, and instance. Missing, extra, conflicting, incomplete, or cross-config outcomes are rejected or reported as missing rather than silently scored as failures.
+Generation records remain unchanged. The report joins overlays by config, strategy, replicate, and instance. Ingestion requires exactly one generated episode and evaluator outcome per task in the selected cell. Repeating an identical import is safe. A conflicting import fails before writing a second overlay, so the original report can still be rebuilt.
 
 Official `empty_patch_ids` are retained as observed non-solves in the
 intention-to-treat denominator. Evaluator errors and incomplete instances remain

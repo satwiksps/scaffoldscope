@@ -9,6 +9,7 @@ from typing import Any
 from scaffoldscope.errors import ConfigError
 from scaffoldscope.integrity import PERSISTED_RESULT_STATUSES
 from scaffoldscope.jsonutil import load_json, load_jsonl
+from scaffoldscope.models import maximum_input_price
 from scaffoldscope.schema import RunConfig
 from scaffoldscope.stats import prospective_paired_mde
 
@@ -25,23 +26,38 @@ def _trial_result_path(experiment_dir: Path, trial_id: Any) -> Path:
     return path
 
 
-def _result_matches_plan(
-    value: dict[str, Any],
+def _read_planned_result(
+    path: Path,
     trial: dict[str, Any],
     *,
     config_hash: Any,
-) -> bool:
-    return all(
-        value.get(key) == expected
-        for key, expected in (
-            ("trial_id", trial.get("trial_id")),
-            ("trial_hash", trial.get("trial_hash")),
-            ("task_id", trial.get("task_id")),
-            ("variant_id", trial.get("variant_id")),
-            ("replicate", trial.get("replicate")),
-            ("config_hash", config_hash),
-        )
-    )
+) -> dict[str, Any] | None:
+    """Read an existing result, keeping malformed records out of both operator views."""
+
+    try:
+        value = load_json(path)
+    except ConfigError as exc:
+        if isinstance(exc.__cause__, OSError):
+            raise
+        return None
+    if not isinstance(value, dict):
+        return None
+    status = value.get("status")
+    if not isinstance(status, str) or status not in PERSISTED_RESULT_STATUSES:
+        return None
+    for key in ("trial_id", "trial_hash", "task_id", "variant_id", "config_hash"):
+        expected = config_hash if key == "config_hash" else trial.get(key)
+        if not isinstance(expected, str) or not expected or value.get(key) != expected:
+            return None
+    # JSON true and 1.0 compare equal to the integer 1 in Python.
+    replicate = value.get("replicate")
+    if (
+        not isinstance(replicate, int)
+        or isinstance(replicate, bool)
+        or replicate != trial.get("replicate")
+    ):
+        return None
+    return value
 
 
 def experiment_status(experiment_dir: Path) -> dict[str, Any]:
@@ -81,6 +97,7 @@ def experiment_status(experiment_dir: Path) -> dict[str, Any]:
             or not task_id
             or not isinstance(replicate, int)
             or isinstance(replicate, bool)
+            or not isinstance(variant_id, str)
             or variant_id not in expected_variants
         ):
             raise ConfigError("Experiment plan contains an invalid paired-block identity")
@@ -94,26 +111,13 @@ def experiment_status(experiment_dir: Path) -> dict[str, Any]:
             if trace_path.is_file():
                 started += 1
             continue
-        value = load_json(result_path)
-        if not isinstance(value, dict):
-            malformed_results.append(str(trial_id))
-            continue
-        if not _result_matches_plan(value, trial, config_hash=manifest.get("config_hash")):
+        value = _read_planned_result(result_path, trial, config_hash=manifest.get("config_hash"))
+        if value is None:
             malformed_results.append(str(trial_id))
             continue
         completed += 1
-        status = str(value.get("status", "unknown"))
-        statuses[status] += 1
-        task_id = value.get("task_id")
-        replicate = value.get("replicate")
-        variant_id = value.get("variant_id")
-        if (
-            isinstance(task_id, str)
-            and isinstance(replicate, int)
-            and not isinstance(replicate, bool)
-            and isinstance(variant_id, str)
-        ):
-            blocks[(task_id, replicate)].add(variant_id)
+        statuses[value["status"]] += 1
+        blocks[(value["task_id"], value["replicate"])].add(value["variant_id"])
         agent = value.get("agent")
         usage = agent.get("usage") if isinstance(agent, dict) else None
         if isinstance(usage, dict):
@@ -185,22 +189,12 @@ def trial_inventory(
         trial_id = trial.get("trial_id")
         result_path = _trial_result_path(root, trial_id)
         result: dict[str, Any] | None = None
-        invalid_result = False
+        observed_status = "planned"
         if result_path.is_file():
-            loaded = load_json(result_path)
-            if not isinstance(loaded, dict):
-                raise ConfigError(f"Trial result must be a JSON object: {result_path}")
-            if _result_matches_plan(loaded, trial, config_hash=manifest.get("config_hash")):
-                result = loaded
-            else:
-                invalid_result = True
-        observed_status = (
-            "invalid_result"
-            if invalid_result
-            else str(result.get("status", "planned"))
-            if result
-            else "planned"
-        )
+            result = _read_planned_result(
+                result_path, trial, config_hash=manifest.get("config_hash")
+            )
+            observed_status = result["status"] if result is not None else "invalid_result"
         agent = result.get("agent") if result else None
         usage = agent.get("usage") if isinstance(agent, dict) else None
         item = {
@@ -240,22 +234,13 @@ def budget_estimate(config: RunConfig) -> dict[str, Any]:
 
     maximum_cost: float | None = None
     cost_basis: str | None = None
+    input_price = maximum_input_price(config.model)
     if config.agent.max_cost_usd is not None:
         maximum_cost = scheduled * config.agent.max_cost_usd
         cost_basis = "sum of configured hard per-trial cost caps"
-    elif (
-        config.model.input_price_per_million is not None
-        and config.model.output_price_per_million is not None
-    ):
-        token_prices = [
-            config.model.input_price_per_million,
-            config.model.output_price_per_million,
-        ]
-        if config.model.cache_read_price_per_million is not None:
-            token_prices.append(config.model.cache_read_price_per_million)
-        if config.model.cache_write_price_per_million is not None:
-            token_prices.append(config.model.cache_write_price_per_million)
-        maximum_cost = maximum_tokens * max(token_prices) / 1_000_000
+    elif input_price is not None and config.model.output_price_per_million is not None:
+        maximum_price = max(input_price, config.model.output_price_per_million)
+        maximum_cost = maximum_tokens * maximum_price / 1_000_000
         cost_basis = "conservative configured-price bound at the per-trial token cap"
 
     warnings: list[dict[str, str]] = []
